@@ -37,3 +37,21 @@ def review_view(review):
 
 def audit_view(event):
     return {"actor": event.actor, "action": event.action, "subject": event.subject, "created_at": utc(event.created_at)}
+
+
+def comparison_view(comparison, label_version=None):
+    return {
+        "id": comparison.id, "label": comparison.label, "actor": comparison.actor,
+        "baseline_dataset_id": comparison.baseline_dataset_id,
+        "candidate_dataset_id": comparison.candidate_dataset_id,
+        "acceptance_dataset_id": comparison.acceptance_dataset_id,
+        "status": comparison.status, "error": comparison.error,
+        "label_version": label_version if label_version is not None else comparison.label_version,
+        "attempts": comparison.attempts,
+        "created_at": utc(comparison.created_at), "started_at": utc(comparison.started_at),
+        "finished_at": utc(comparison.finished_at),
+    }
+
+
+def score_view(score):
+    return {"label_version": score.label_version, "created_at": utc(score.created_at), **score.payload}

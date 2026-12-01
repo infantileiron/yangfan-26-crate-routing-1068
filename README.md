@@ -20,7 +20,9 @@
 | 筐体自动分线 | `POST /api/runs` 提交异步计算，`GET /api/runs/{id}` 读取状态、结果和指标 |
 | 分线与复核结果 | `GET /api/domain/return-lanes/{run_id}` 提供下游结构化数据，`GET /api/runs/{id}/csv` 导出明细 |
 | 返仓分线配载单 | `POST /api/runs/{id}/review` 复核签发，`GET /api/runs/{id}/handoff.csv` 导出已签发项目 |
-| 审计 | `GET /api/audit` 读取导入、计算、签发、退回记录 |
+| 两版参考数据对比 | `POST /api/comparisons` 提交逐车留出对比，`GET /api/comparisons/{id}` 读取各车状态、两版召回与未计分原因，`GET /api/comparisons/{id}/csv` 导出逐车明细 |
+| 验收标注修订 | `POST /api/comparisons/{id}/labels` 登记新版验收标注并用原预测重算，`GET /api/comparisons/{id}?version=N` 读取旧成绩，`GET /api/comparisons/{id}/versions` 列出各版本 |
+| 审计 | `GET /api/audit` 读取导入、计算、签发、修订与退回记录 |
 
 ## 模型与输入
 
@@ -31,6 +33,7 @@
 | CSV 字段 | 含义 | 格式 |
 |---|---|---|
 | `sample_id` | 样本编号 | text |
+| `vehicle` | 返仓车次（对比任务必填，单独分线可空） | text · 可空 |
 | `split` | 阶段 | 参考 / 留出 / 待处理 |
 | `mass_delta` | 相对空筐增重（克） | -80–1200 |
 | `residue` | 残留评分 | 0–100 |
@@ -41,6 +44,17 @@
 运行参数 `confidence` 默认 0.72，范围 0.34–1。分派概率不足时送人工复测台。
 
 数据不足或输入口径不成立时，任务返回 `failed` 及诊断信息。演示使用固定种子；可用数据版本 SHA-256、运行参数与依赖版本复现。
+
+**两版参考数据逐车对比**
+
+对比任务登记三个数据版本：基线版参考筐、候选版参考筐、验收筐。验收筐按 `vehicle` 分出车次，逐车留出：
+
+1. 两版都从各自的参考样本剔除同一车次的筐，再用同一批本车验收筐复训、预测，两版始终用相同验收筐比较。
+2. 任一版剔除本车后缺少某个分线类别，该车两版都不计分，并在 `unscored` 写明缺哪一版哪个类别；另一版单独的成绩不计入。
+3. 每个车次的预测单独落库。中断或租约过期后续跑只补没算完的车次，已完成车次不重算、不重复计分。
+4. 上游验收标注修订后登记新的标注版本，用库里的原预测重算成绩；旧版本快照仍可按 `?version=N` 读取，`stale` 标记不是最新版本。
+
+成绩按 `sides.baseline` / `sides.candidate` 给出各类召回、各类支持筐数、宏召回与总体准确率，`vehicles_detail` 给出每车两版正确筐数，`unscored` 给出未计分车次及原因，`summary` 用一句话说明哪版宏召回领先。
 
 ## 启动
 
@@ -80,13 +94,30 @@ curl -fsS http://127.0.0.1:19505/api/auth/login \
 5. 07:10 确认 QL-P01 叠放、QL-P02 清洗、QL-P03 锁扣维修。
 6. 07:15 下载分线单并将待确认筐放到人工复测台。
 
+演示数据同时预置两版参考筐与验收筐，可直接做逐车对比：
+
+| 数据版本 | 内容 |
+|---|---|
+| `青篓_返仓参考筐_基线版_2026-11-29.csv` | 6 个返仓车次，残留读数取整到 10 |
+| `青篓_返仓参考筐_候选版_2026-11-29.csv` | 只保留 TH-04…TH-06，残留读数按复检线重新归零 |
+| `青篓_返仓验收筐_2026-11-29.csv` | AR-01…AR-04 四台新车次，另有 TH-06 的后续筐 |
+
+```bash
+curl -fsS -X POST http://127.0.0.1:19505/api/comparisons \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"label":"两版逐车对比","baseline_dataset_id":"…","candidate_dataset_id":"…","acceptance_dataset_id":"…"}'
+```
+
+TH-06 是候选版唯一的锁扣返修来源，剔除后候选版缺该类，该车两版都不计分；其余 4 台给出两版各类召回与宏召回。
+
 ## 维护
 
 - 在容器内重播 seed，执行 `docker compose exec -T backend python -m scripts.seed_demo`。同内容只登记一次。
 - 本地开发可安装 `backend/requirements.txt`，进入 `backend/` 后为 API 与 worker 设置相同的数据库和 Redis 连接，再分别运行 `uvicorn src.main:app` 和 `python -m src.worker`。
 - `backend/src/business` 存放数据生成、核心算法和业务交接，`models/routes/services` 管理存储、认证、任务和复核，`scripts/seed_demo.py` 与 `migrations` 负责初始化。
 - `BACKEND_PORT`、`DB_PORT` 控制本机端口，`SEED_DEMO` 控制启动演示数据，`DB_PASSWORD` 和 `JWT_SECRET` 配置连接与签名。部署时使用独立签名密钥及数据库密码，并关闭演示数据。
-- `Role`、`Stage`、`Decision` 位于 `src/constants/workflow.py`，用于 JWT、运行响应和复核接口。
+- `Role`、`Stage`、`Decision`、`VehicleState` 位于 `src/constants/workflow.py`，用于 JWT、运行响应、复核接口和逐车对比检查点。
+- 对比任务每车一个检查点，中断续跑只补 `pending` 车次；同一标注版本重算会覆盖该版本快照，历史版本保留。测试 `python -m pytest tests`（在 `backend/` 下执行）。
 - 停止本项目用 `docker compose down`，保留数据库与计算产物命名卷。
 
 本项目采用 MIT 许可，详见 LICENSE。

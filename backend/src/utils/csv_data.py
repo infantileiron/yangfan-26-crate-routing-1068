@@ -9,7 +9,12 @@ def parse_csv(contents, columns):
     keys = [field["key"] for field in columns]
     try:
         reader = csv.DictReader(io.StringIO(contents.lstrip("\ufeff"), newline=""), strict=True)
-        if reader.fieldnames != keys:
+        header = list(reader.fieldnames or [])
+        # Optional columns (e.g. 返仓车次) may be omitted entirely; the remaining order must match.
+        optional = {field["key"] for field in columns if field.get("optional")}
+        misplaced = [key for key in header if key not in keys]
+        missing = [key for key in keys if key not in header]
+        if misplaced or [key for key in missing if key not in optional] or header != [key for key in keys if key in header]:
             raise ValueError(f"CSV 表头应按此顺序填写：{', '.join(keys)}")
         rows = []
         seen = set()
@@ -18,6 +23,8 @@ def parse_csv(contents, columns):
                 raise ValueError("每份数据最多 5,000 条。")
             if None in record or None in record.values():
                 raise ValueError(f"第 {line} 行列数与表头不符。")
+            for key in missing:
+                record[key] = ""
             converted = {field["key"]: coerce(record[field["key"]].strip(), field, line) for field in columns}
             sample = converted["sample_id"]
             if sample in seen:
@@ -68,5 +75,6 @@ def render_csv(rows, keys, protect=False):
     writer = csv.DictWriter(target, keys)
     writer.writeheader()
     for row in rows:
-        writer.writerow({key: spreadsheet_safe(row[key]) if protect else row[key] for key in keys})
+        # Rows registered before a new optional column existed simply lack that key.
+        writer.writerow({key: spreadsheet_safe(row.get(key)) if protect else row.get(key) for key in keys})
     return target.getvalue()

@@ -36,6 +36,12 @@
       "type": "text"
     },
     {
+      "key": "vehicle",
+      "label": "返仓车次",
+      "type": "text",
+      "optional": true
+    },
+    {
       "key": "split",
       "label": "阶段",
       "type": "text",
@@ -141,5 +147,10 @@
         "max": 1
       }
     ]
+  },
+  "comparison": {
+    "method": "两版参考数据分别训练固定 seed 的极端随机树；逐车留出，两版都剔除同一车次的参考筐后再对同一批验收筐预测，按车次累计混淆矩阵。任一版训练缺少分线类别时该车次两版均不计分。",
+    "endpoint": "/api/comparisons",
+    "scoring": "上游验收标注更新后沿用原预测重算，历史成绩按修订版本保留。"
   }
 }

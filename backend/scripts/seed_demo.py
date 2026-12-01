@@ -3,7 +3,7 @@ import json
 from sqlalchemy import func, select
 
 from migrations.bootstrap import migrate
-from src.business.demo import demo_rows
+from src.business.demo import comparison_rows, demo_rows
 from src.business.profile import PROFILE
 from src.config.settings import Session, engine
 from src.constants.workflow import Role
@@ -26,7 +26,18 @@ def seed():
                 db.add(Account(email=email, role=role.value, password_hash=hash_password(PASSWORD)))
         db.flush()
         item, created = save_in(db, PROFILE["seed_name"], rows, "seed", audit=False)
+        baseline, candidate, acceptance = comparison_rows()
+        versions = {}
+        for key, name, plate in (
+            ("baseline", "青篓_返仓参考筐_基线版_2026-11-29.csv", baseline),
+            ("candidate", "青篓_返仓参考筐_候选版_2026-11-29.csv", candidate),
+            ("acceptance", "青篓_返仓验收筐_2026-11-29.csv", acceptance),
+        ):
+            washed = parse_csv(render_csv(plate, [column["key"] for column in columns]), columns)
+            saved, made = save_in(db, name, washed, "seed", audit=False)
+            versions[key] = {"id": saved.id, "created": made}
         return {
+            "comparison_datasets": versions,
             "accounts": db.scalar(select(func.count()).select_from(Account)),
             "datasets": db.scalar(select(func.count()).select_from(Dataset)),
             "rows": len(item.rows), "checksum": item.checksum, "created": created,

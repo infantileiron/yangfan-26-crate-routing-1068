@@ -17,3 +17,17 @@ class Stage(str, Enum):
 class Decision(str, Enum):
     APPROVE = "approve"
     HOLD = "hold"
+
+
+class VehicleState(str, Enum):
+    PENDING = "pending"
+    SCORED = "scored"
+    SKIPPED = "skipped"
+
+
+class Side(str, Enum):
+    BASELINE = "baseline"
+    CANDIDATE = "candidate"
+
+
+SIDES = (Side.BASELINE.value, Side.CANDIDATE.value)
